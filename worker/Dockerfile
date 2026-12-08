@@ -5,8 +5,7 @@ RUN apk add --no-cache git
 WORKDIR /src
 
 # Copy go.mod and go.sum for the worker module
-COPY src/go.mod .
-COPY src/go.sum .
+COPY src/go.mod src/go.sum ./
 
 # Download dependencies
 RUN go mod download
@@ -15,7 +14,7 @@ RUN go mod download
 COPY src/ .
 
 # Build binary
-RUN go build -o worker .
+RUN CGO_ENABLED=0 go build -o worker .
 
 # Stage 2: Minimal image
 FROM alpine:3@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
@@ -24,11 +23,10 @@ FROM alpine:3@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48
 RUN apk upgrade --no-cache && apk add --no-cache \
     python3 \
     py3-pip \
-    ffmpeg \
-    && pip install --break-system-packages yt-dlp
+    quickjs \
+    && pip install --no-cache-dir --break-system-packages "yt-dlp[default]"
 
 RUN adduser -D worker
-
 COPY --from=builder /src/worker /worker
 
 USER worker
