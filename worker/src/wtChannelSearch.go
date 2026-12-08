@@ -37,7 +37,6 @@ func (w *Worker) channelSearch(ctx context.Context, jobId int, channelID string)
 
 	stdOut, err := w.runYTDLP(ctx,
 		"--flat-playlist",
-		// "--cookies-from-browser", "firefox",
 		"--print", "id",
 		"--no-warnings",
 		fmt.Sprintf("https://www.youtube.com/@%s/videos", channelID),
@@ -97,26 +96,58 @@ func (w *Worker) dateSearch(ctx context.Context, ids []string, beginningDateBoun
 		return 0, 0, err
 	}
 
-	if len(sampledDates) != len(sampledIndices) {
-		return 0, 0, fmt.Errorf("expected %d upload dates, received %d", len(sampledIndices), len(sampledDates))
-	}
-
 	dates := make(map[int]time.Time, len(sampledIndices))
 
+	// Track every index we've already attempted, including failures.
+	attempted := make(map[int]struct{}, len(sampledIndices))
+
 	for i, index := range sampledIndices {
-		dates[index] = sampledDates[i]
+		attempted[index] = struct{}{}
+
+		if sampledDates[i] == nil {
+			continue
+		}
+
+		dates[index] = *sampledDates[i]
 	}
 
-	// No videos within the requested date range.
-	if dates[0].Before(beginningDateBoundary) || dates[len(ids)-1].After(endingDateBoundary) {
+	// We cannot establish date boundaries without at least one successfully extracted date.
+	if len(dates) == 0 {
+		return 0, 0, fmt.Errorf(
+			"unable to extract upload dates for any of the %d sampled videos",
+			len(sampledIDs),
+		)
+	}
+
+	// Only perform the early-exit checks when the actual endpoint has a successfully extracted date.
+	if date, exists := dates[0]; exists && date.Before(beginningDateBoundary) {
 		log.Printf("No videos found in requested range.")
 		return 0, -1, nil
 	}
 
-	return w.refineDateBoundaries(ctx, ids, dates, beginningDateBoundary, endingDateBoundary)
+	if date, exists := dates[len(ids)-1]; exists && date.After(endingDateBoundary) {
+		log.Printf("No videos found in requested range.")
+		return 0, -1, nil
+	}
+
+	return w.refineDateBoundaries(
+		ctx,
+		ids,
+		dates,
+		attempted,
+		beginningDateBoundary,
+		endingDateBoundary,
+	)
 }
 
-func (w *Worker) refineDateBoundaries(ctx context.Context, ids []string, dates map[int]time.Time, startDate time.Time, endDate time.Time) (int, int, error) {
+func (w *Worker) refineDateBoundaries(
+	ctx context.Context,
+	ids []string,
+	dates map[int]time.Time,
+	attempted map[int]struct{},
+	startDate time.Time,
+	endDate time.Time,
+) (int, int, error) {
 
 	endCondition := func(date time.Time) bool {
 		return !date.After(endDate)
@@ -136,7 +167,6 @@ func (w *Worker) refineDateBoundaries(ctx context.Context, ids []string, dates m
 
 	const refinementSamples = 8
 
-	//refinement loop
 	for !endBoundary.resolved() || !startBoundary.resolved() {
 		indices := make(map[int]struct{})
 
@@ -153,39 +183,40 @@ func (w *Worker) refineDateBoundaries(ctx context.Context, ids []string, dates m
 		}
 
 		var missingIndices []int
-		var missingIDs []string
 
 		for index := range indices {
-			if _, exists := dates[index]; !exists {
-				missingIndices = append(missingIndices, index)
-				missingIDs = append(missingIDs, ids[index])
+			if _, exists := attempted[index]; exists {
+				continue
 			}
+
+			missingIndices = append(missingIndices, index)
 		}
 
-		// Sort to keep requests deterministic and preserve chronological order.
 		sort.Ints(missingIndices)
 
-		missingIDs = missingIDs[:0]
-		for _, index := range missingIndices {
-			missingIDs = append(missingIDs, ids[index])
+		if len(missingIndices) == 0 {
+			// No more unattempted indices are available. Any remaining gaps will be handled conservatively.
+			break
 		}
 
-		if len(missingIDs) > 0 {
-			newDates, err := w.getUploadDates(ctx, missingIDs)
-			if err != nil {
-				return 0, 0, err
+		missingIDs := make([]string, len(missingIndices))
+
+		for i, index := range missingIndices {
+			missingIDs[i] = ids[index]
+			attempted[index] = struct{}{}
+		}
+
+		newDates, err := w.getUploadDates(ctx, missingIDs)
+		if err != nil {
+			return 0, 0, err
+		}
+
+		for i, index := range missingIndices {
+			if newDates[i] == nil {
+				continue
 			}
 
-			if len(newDates) != len(missingIndices) {
-				return 0, 0, fmt.Errorf(
-					"expected %d upload dates, received %d",
-					len(missingIndices), len(newDates),
-				)
-			}
-
-			for i, index := range missingIndices {
-				dates[index] = newDates[i]
-			}
+			dates[index] = *newDates[i]
 		}
 
 		if !endBoundary.resolved() {
@@ -205,10 +236,16 @@ func (w *Worker) refineDateBoundaries(ctx context.Context, ids []string, dates m
 		}
 	}
 
-	return endBoundary.hi, startBoundary.hi - 1, nil
+	return endBoundary.lo + 1, startBoundary.hi - 1, nil
 }
 
 func findDateBoundary(dates map[int]time.Time, length int, condition func(time.Time) bool) dateBoundary {
+	if len(dates) == 0 {
+		return dateBoundary{
+			lo: -1,
+			hi: length,
+		}
+	}
 	indices := make([]int, 0, len(dates))
 
 	for index := range dates {
@@ -238,9 +275,18 @@ func findDateBoundary(dates map[int]time.Time, length int, condition func(time.T
 	}
 }
 
-func (b *dateBoundary) refine(indices []int, dates map[int]time.Time, condition func(time.Time) bool) {
+func (b *dateBoundary) refine(
+	indices []int,
+	dates map[int]time.Time,
+	condition func(time.Time) bool,
+) {
 	for _, index := range indices {
-		if condition(dates[index]) {
+		date, exists := dates[index]
+		if !exists {
+			continue
+		}
+
+		if condition(date) {
 			b.hi = index
 			return
 		}
@@ -301,42 +347,93 @@ func getSampleIDs(ids []string, n int) ([]string, []int) {
 	return sampledIDs, indices
 }
 
-func (w *Worker) getUploadDates(ctx context.Context, videoIDs []string) ([]time.Time, error) {
+func (w *Worker) getUploadDates(ctx context.Context, videoIDs []string) ([]*time.Time, error) {
 	if len(videoIDs) == 0 {
-		return []time.Time{}, nil
+		return []*time.Time{}, nil
+	}
+
+	// Preserve the original input ordering.
+	uploadDates := make([]*time.Time, len(videoIDs))
+
+	// Map video IDs back to their original positions.
+	idToIndex := make(map[string]int, len(videoIDs))
+	for i, videoID := range videoIDs {
+		idToIndex[videoID] = i
 	}
 
 	args := []string{
-		"--print", "upload_date",
+		"--print", "%(id)s\t%(upload_date)s",
+		"--skip-download",
+		"--ignore-errors",
 		"--no-warnings",
 		"--",
 	}
 
 	for _, videoID := range videoIDs {
-		args = append(args, fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID))
-	}
-
-	stdOut, err := w.runYTDLP(ctx, args...)
-	if err != nil {
-		return nil, err
-	}
-
-	lines := strings.Split(strings.TrimSpace(string(stdOut)), "\n")
-	if len(lines) != len(videoIDs) {
-		return nil, fmt.Errorf(
-			"expected %d upload dates, received %d",
-			len(videoIDs), len(lines),
+		args = append(args,
+			fmt.Sprintf("https://www.youtube.com/watch?v=%s", videoID),
 		)
 	}
 
-	uploadDates := make([]time.Time, len(lines))
-	for i, line := range lines {
-		uploadDate, err := time.Parse("20060102", strings.TrimSpace(line))
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse upload date for video %s: %w", videoIDs[i], err)
+	stdOut, cmdErr := w.runYTDLP(ctx, args...)
+
+	lines := strings.Split(strings.TrimSpace(string(stdOut)), "\n")
+
+	successCount := 0
+
+	for _, line := range lines {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
+
+		if len(fields) != 2 {
+			continue
 		}
-		uploadDates[i] = uploadDate
+
+		videoID := fields[0]
+		dateString := fields[1]
+
+		index, exists := idToIndex[videoID]
+		if !exists {
+			log.Printf("WARNING: yt-dlp returned unexpected video ID %s", videoID)
+			continue
+		}
+
+		if dateString == "" || dateString == "NA" {
+			log.Printf("WARNING: No upload date available for video %s", videoID)
+			continue
+		}
+
+		uploadDate, err := time.Parse("20060102", dateString)
+		if err != nil {
+			log.Printf(
+				"WARNING: Failed to parse upload date for video %s: %v",
+				videoID, err,
+			)
+			continue
+		}
+
+		uploadDates[index] = &uploadDate
+		successCount++
 	}
+
+	// If yt-dlp failed but produced some valid results, retain those results.
+	if cmdErr != nil {
+		if successCount == 0 {
+			return uploadDates, fmt.Errorf(
+				"yt-dlp failed to extract upload dates: %w",
+				cmdErr,
+			)
+		}
+
+		log.Printf(
+			"WARNING: yt-dlp exited with an error, but extracted %d/%d upload dates: %v",
+			successCount, len(videoIDs), cmdErr,
+		)
+	}
+
+	log.Printf(
+		"Extracted %d/%d upload dates",
+		successCount, len(videoIDs),
+	)
 
 	return uploadDates, nil
 }

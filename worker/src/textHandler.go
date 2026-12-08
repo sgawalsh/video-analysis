@@ -29,44 +29,37 @@ type wordIndexTime struct {
 }
 
 func (w *Worker) getSubs(ctx context.Context, videoURL string) (string, []string, string, error) {
-	titleOutput, err := w.runYTDLP(ctx, []string{
-		"--print", "%(title)s",
-		"--skip-download",
-		"--",
-		videoURL,
-	}...)
-	if err != nil {
-		log.Printf("yt-dlp failed to get title: %v", err)
-		log.Printf("yt-dlp output: %s", string(titleOutput))
-		return "", nil, "", fmt.Errorf("yt-dlp title read failed: %w", err)
-	}
-
-	title := strings.TrimSpace(string(titleOutput))
-	log.Printf("video title: %s", title)
-
 	tempDir, err := os.MkdirTemp("", "subs-*")
 	if err != nil {
 		return "", nil, "", err
 	}
 
-	// Download subtitles
 	outputTemplate := filepath.Join(
 		tempDir,
 		"%(id)s.%(ext)s",
 	)
 
-	_, err = w.runYTDLP(ctx, []string{
-		"--write-auto-sub",
+	// Extract title and download subtitles in one invocation.
+	output, err := w.runYTDLP(ctx, []string{
+		"--print", "%(title)s",
+		"--no-simulate",
+		"--write-auto-subs",
 		"--skip-download",
-		"--sub-lang", "en-orig",
-		"--convert-subs", "vtt",
+		"--sub-langs", "en-orig",
+		"--sub-format", "vtt",
 		"--output", outputTemplate,
 		"--",
 		videoURL,
 	}...)
+
 	if err != nil {
-		return "", nil, "", fmt.Errorf("yt-dlp failed to download subtitles: %w", err)
+		log.Printf("yt-dlp failed to retrieve video information: %v", err)
+		log.Printf("yt-dlp output: %s", string(output))
+		return "", nil, "", fmt.Errorf("yt-dlp metadata/subtitle retrieval failed: %w", err)
 	}
+
+	title := strings.TrimSpace(string(output))
+	log.Printf("video title: %s", title)
 
 	files, err := filepath.Glob(
 		filepath.Join(tempDir, "*.vtt"),
