@@ -43,40 +43,91 @@ kubectl wait --for=condition=Complete jobs --all -n app --timeout=${longTimeout}
 Write-Host "Deploying application..."
 kubectl apply -R -f .\app\
 
-kubectl wait --for=condition=Ready pods --all -n app --timeout=${shortTimeout}s
+Write-Host "Waiting for application deployments..."
+
+$deployments = kubectl get deployments -n app -o name
+
+foreach ($deployment in $deployments) {
+    Write-Host "Waiting for $deployment..."
+
+    kubectl rollout status $deployment `
+        -n app `
+        --timeout=${longTimeout}s
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "$deployment failed to become ready."
+        exit 1
+    }
+}
+
+Write-Host "Waiting for application StatefulSets..."
+
+$statefulSets = kubectl get statefulsets -n app -o name
+
+foreach ($statefulSet in $statefulSets) {
+    Write-Host "Waiting for $statefulSet..."
+
+    kubectl rollout status $statefulSet `
+        -n app `
+        --timeout=${longTimeout}s
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "$statefulSet failed to become ready."
+        exit 1
+    }
+}
 
 
 ############################################
-# 4. Ensure LLM model is available
+# 4. Verify Persistent Volume Claims
 ############################################
 
-Write-Host "Waiting for LLM model pod..."
+Write-Host "Checking Persistent Volume Claims..."
 
-kubectl wait `
-    --for=condition=Ready `
-    pod `
-    -l app=llm-model-worker `
-    -n app `
-    --timeout=${shortTimeout}s
+$expectedPVCs = @(
+    "llm-model-data",
+    "postgres-storage-postgres-0"
+)
 
-$llmPod = kubectl get pod `
-    -l app=llm-model-worker `
-    -n app `
-    -o jsonpath="{.items[0].metadata.name}"
+$pvcTimeout = 180
+$interval = 5
+$elapsed = 0
 
-Write-Host "Checking for $modelName..."
+do {
+    $pendingPVCs = @()
 
-$model = kubectl exec -n app $llmPod -c llm-model -- ollama list
+    foreach ($pvc in $expectedPVCs) {
+        $status = kubectl get pvc $pvc `
+            -n app `
+            -o jsonpath='{.status.phase}' 2>$null
 
-$modelExists = $model | Select-String -Pattern "^\s*$([regex]::Escape($modelName))\s"
+        if ($status -ne "Bound") {
+            $pendingPVCs += "$pvc ($status)"
+        }
+    }
 
-if (-not $modelExists) {
-    Write-Host "Model $modelName not found. Found $model instead"
+    if ($pendingPVCs.Count -eq 0) {
+        break
+    }
+
+    Write-Host "Waiting for PVCs: $($pendingPVCs -join ', ')"
+
+    Start-Sleep -Seconds $interval
+    $elapsed += $interval
+
+} while ($elapsed -lt $pvcTimeout)
+
+if ($pendingPVCs.Count -gt 0) {
+    Write-Error "The following PVCs failed to become Bound:"
+    $pendingPVCs | ForEach-Object { Write-Host "  $_" }
+
+    Write-Host "`nPVC details:"
+    kubectl describe pvc -n app
+
     exit 1
 }
-else {
-    Write-Host "$modelName already exists in the persistent volume."
-}
+
+Write-Host "All expected PVCs are successfully Bound."
 
 ############################################
 # 5. Install KEDA and deploy ScaledObject
