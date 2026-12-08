@@ -108,7 +108,7 @@ func (w *Worker) runYTDLP(ctx context.Context, args ...string) ([]byte, error) {
 			return stdout.Bytes(), fmt.Errorf("%w: %s", ErrChannelUnavailable, stderrStr)
 		}
 
-		return stdout.Bytes(), fmt.Errorf("yt-dlp failed: %w: %s", err, stderr.String())
+		return stdout.Bytes(), fmt.Errorf("yt-dlp failed: %w: %s", err, stderrStr)
 	}
 
 	log.Printf("yt-dlp completed successfully: duration=%s", time.Since(start))
