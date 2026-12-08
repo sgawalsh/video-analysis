@@ -1,5 +1,7 @@
-from fastapi import FastAPI # type: ignore
+from fastapi import FastAPI, HTTPException # type: ignore
 from sentence_transformers import SentenceTransformer # type: ignore
+from starlette.concurrency import run_in_threadpool # type: ignore
+import asyncio # type: ignore
 import faiss # type: ignore
 import numpy as np # type: ignore
 
@@ -10,16 +12,40 @@ model = SentenceTransformer("BAAI/bge-small-en-v1.5")
 prefix = "Represent this sentence for searching relevant passages: "
 windowSize = 2
 
+
+inference_semaphore = asyncio.Semaphore(1)
+
+async def encode(texts):
+    try:
+        await asyncio.wait_for(
+            inference_semaphore.acquire(),
+            timeout=30
+        )
+    except asyncio.TimeoutError:
+        raise HTTPException(
+            status_code=503,
+            detail="Encoder is currently overloaded"
+        )
+
+    try:
+        return await run_in_threadpool(
+            model.encode,
+            texts,
+            normalize_embeddings=True
+        )
+    finally:
+        inference_semaphore.release()
+
 @app.get("/health")
-def health():
+async def health():
     return {"status": "ok"}
 
 @app.post("/embedAndSearch")
-def embedAndSearch(payload: dict):
+async def embedAndSearch(payload: dict):
     texts = payload["Texts"]
     # print(f"Embedding {len(texts)} texts")
     # print(f"Texts: {texts[:5]}")
-    embeddings = model.encode(texts, normalize_embeddings=True)
+    embeddings = await encode(texts)
 
     # print(embeddings.shape)
     
@@ -29,18 +55,19 @@ def embedAndSearch(payload: dict):
 
     # print(f"Query: {payload['Query']}")
 
-    query_embedding = model.encode([prefix + payload['Query']], normalize_embeddings=True)
+    query_embedding = await encode([prefix + payload['Query']])
 
-    distances, indices = index.search(np.array([query_embedding[0]], dtype=np.float32), k=5)
+    distances, indices = index.search(np.array([query_embedding[0]], dtype=np.float32), k=min(5, len(texts)))
 
     # print(f"Distances: {distances}\nIndices: {indices}")
 
     return {"distances": distances.flatten().tolist(), "indices": indices.flatten().tolist()}
 
 @app.post("/getTopicWindows")
-def getTopicWindows(payload: dict):
+async def getTopicWindows(payload: dict):
     texts = payload["Texts"]
-    similarities = windowEmbeddingsToSimilarities(model.encode(texts, normalize_embeddings=True))
+    embeddings = await encode(texts)
+    similarities = windowEmbeddingsToSimilarities(embeddings)
 
     boundaries = [0]
     threshold = np.percentile(similarities, 10)
