@@ -1,7 +1,8 @@
 import VideoTitle from "./videoTitle";
+import ChannelSearchStatus from "./channelSearchStatus";
 import { useState } from "react";
 
-function SessionHeader({ counts, errors }) {
+function SessionHeader({ counts, errors, channelSearchInfo }) {
   const [showErrors, setShowErrors] = useState(false);
 
   return (
@@ -10,6 +11,7 @@ function SessionHeader({ counts, errors }) {
         <h2>Job Status</h2>
       </header>
 
+      <ChannelSearchStatus channelSearchInfo={channelSearchInfo}/>
 
       <section className="status-panel">
         <table className="status-table">

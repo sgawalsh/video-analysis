@@ -82,7 +82,7 @@ async function runMigrations(pool, { enableCron = false } = {}) {
 
   //Create table for YT-DLP rate-limiting
   await pool.query(`
-    CREATE TABLE yt_dlp_rate_limit (
+    CREATE TABLE IF NOT EXISTS yt_dlp_rate_limit (
         name TEXT PRIMARY KEY,
         last_launch TIMESTAMPTZ NOT NULL DEFAULT '1970-01-01 00:00:00+00'::timestamptz,
         cooldown_until TIMESTAMPTZ NOT NULL DEFAULT '1970-01-01 00:00:00+00'::timestamptz,
@@ -90,7 +90,7 @@ async function runMigrations(pool, { enableCron = false } = {}) {
     );
 
     INSERT INTO yt_dlp_rate_limit (name)
-    VALUES ('global');
+    VALUES ('global') ON CONFLICT (name) DO NOTHING;
   `);
   
   
@@ -175,21 +175,41 @@ async function runMigrations(pool, { enableCron = false } = {}) {
     $$ LANGUAGE plpgsql;
   `);
 
-  // Create trigger function for sse notifications
+  // Create trigger function for sse notifications on update
   await pool.query(`
-    DO $$
+    CREATE OR REPLACE TRIGGER sse_notifications_trigger
+    AFTER UPDATE ON jobs
+    FOR EACH ROW
+    WHEN (
+      (
+        NEW.type IS DISTINCT FROM 'CHANNEL_SEARCH' 
+        AND OLD.status IS DISTINCT FROM NEW.status
+      )
+      OR 
+      (
+        NEW.type = 'CHANNEL_SEARCH' 
+        AND NEW.status IN ('SUCCEEDED', 'FAILED')
+      )
+    )
+    EXECUTE FUNCTION sse_notifications();
+  `);
+
+  // Create trigger function for sse notifications on batch insert
+  await pool.query(`
+    CREATE OR REPLACE FUNCTION notify_session_status_changed(
+        session_public_id UUID
+    )
+    RETURNS VOID AS $$
     BEGIN
-      IF NOT EXISTS (
-        SELECT 1 FROM pg_trigger WHERE tgname = 'sse_notifications_trigger'
-      ) THEN
-        CREATE TRIGGER sse_notifications_trigger
-        AFTER UPDATE ON jobs
-        FOR EACH ROW
-        WHEN (NEW.type IS DISTINCT FROM 'CHANNEL_SEARCH' AND OLD.status IS DISTINCT FROM NEW.status OR NEW.type = 'CHANNEL_SEARCH' and NEW.status IN ('SUCCEEDED', 'FAILED'))
-        EXECUTE FUNCTION sse_notifications();
-      END IF;
-    END
-    $$;
+      PERFORM pg_notify(
+        'session_events',
+        json_build_object(
+          'session_public_id', session_public_id,
+          'n_type', 'status_changed'
+        )::text
+      );
+    END;
+    $$ LANGUAGE plpgsql;
   `);
 
   //sets updated_at timestamp on update
@@ -205,18 +225,11 @@ async function runMigrations(pool, { enableCron = false } = {}) {
 
   // Create trigger function for automatic updated_at timestamp
   await pool.query(`
-    DO $$
-    BEGIN
-      IF NOT EXISTS (
-        SELECT 1 FROM pg_trigger WHERE tgname = 'jobs_set_updated_at'
-      ) THEN
-        CREATE TRIGGER jobs_set_updated_at
-        BEFORE UPDATE ON jobs
-        FOR EACH ROW
-        EXECUTE FUNCTION auto_updated_at();
-      END IF;
-    END
-    $$;
+      CREATE OR REPLACE TRIGGER jobs_set_updated_at
+      BEFORE UPDATE ON jobs
+      FOR EACH ROW
+      EXECUTE FUNCTION auto_updated_at();
+
   `);
   
   // Create trigger function to notify when new pending jobs are available
@@ -236,22 +249,12 @@ async function runMigrations(pool, { enableCron = false } = {}) {
   
   // Create trigger to call the function after insert or status update
   await pool.query(`
-    DO $$
-    BEGIN
-      IF NOT EXISTS (
-        SELECT 1
-        FROM pg_trigger
-        WHERE tgname = 'jobs_notify_trigger'
-      ) THEN
-        CREATE TRIGGER jobs_notify_trigger
-        AFTER INSERT OR UPDATE OF status
-        ON jobs
-        FOR EACH ROW
-        WHEN (NEW.status = 'PENDING')
-        EXECUTE FUNCTION notify_jobs_available();
-      END IF;
-    END
-    $$;
+    CREATE OR REPLACE TRIGGER jobs_notify_trigger
+    AFTER INSERT OR UPDATE OF status
+    ON jobs
+    FOR EACH ROW
+    WHEN (NEW.status = 'PENDING')
+    EXECUTE FUNCTION notify_jobs_available();
   `);
 
   const user = process.env.KEDA_SCALER_USER;

@@ -242,7 +242,6 @@ func (w *Worker) insertBatch(ctx context.Context, sessionID int, publicID string
         `,
 		sessionID, publicID, jobType, pq.Array(videoIDs), query,
 	)
-
 	if err != nil {
 		return 0, err
 	}
@@ -251,6 +250,27 @@ func (w *Worker) insertBatch(ctx context.Context, sessionID int, publicID string
 	if err != nil {
 		return 0, fmt.Errorf("failed to fetch rows affected: %w", err)
 	}
+
+	if rows == 0 {
+		return 0, nil
+	}
+
+	// Notify frontend once after batch insert.
+	log.Printf("Firing notification")
+	_, err = w.db.ExecContext(
+		ctx,
+		`SELECT notify_session_status_changed($1)`,
+		publicID,
+	)
+	if err != nil {
+		return 0, err
+	}
+
+	log.Printf(
+		"Inserted %d jobs from batch of %d videos",
+		rows,
+		len(videoIDs),
+	)
 
 	return int(rows), nil
 }

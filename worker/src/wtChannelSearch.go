@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -57,25 +58,73 @@ func (w *Worker) channelSearch(ctx context.Context, jobId int, channelID string)
 
 	log.Printf("Checking: %s\n", ids)
 
-	iStart, iEnd, err := w.dateSearch(ctx, ids, beginningDateBoundary, endingDateBoundary)
+	publicID, jobType, query, err := w.getSessionInfoById(ctx, sessionID)
 	if err != nil {
-		return fmt.Errorf("binary search failed: %w", err)
+		return fmt.Errorf("failed to get session info: %w", err)
 	}
 
-	if iEnd < iStart {
-		log.Printf("No videos found within the specified date range.")
-	} else {
-		publicID, jobType, query, err := w.getSessionInfoById(ctx, sessionID)
-		if err != nil {
-			return fmt.Errorf("failed to get session info: %w", err)
+	// Track indices already submitted for insertion.
+	inserted := make(map[int]struct{})
+
+	insertRange := func(start, end int, message string) error {
+		if start > end {
+			return nil
 		}
 
-		toInsert := ids[iStart : iEnd+1]
-		successCount, err := w.insertBatch(ctx, sessionID, publicID, jobType, query, toInsert)
+		var toInsert []string
+		var indices []int
+
+		for i := start; i <= end; i++ {
+			if _, exists := inserted[i]; exists {
+				continue
+			}
+
+			toInsert = append(toInsert, ids[i])
+			indices = append(indices, i)
+		}
+
+		if len(toInsert) == 0 {
+			return nil
+		}
+
+		log.Printf("Inserting: %s", message)
+
+		successCount, err := w.insertBatch(
+			ctx,
+			sessionID,
+			publicID,
+			jobType,
+			query,
+			toInsert,
+		)
 		if err != nil {
 			return fmt.Errorf("failed to insert batch: %w", err)
 		}
-		log.Printf("Inserted %d/%d videos\n", successCount, len(toInsert))
+
+		// Only mark indices after a successful database operation.
+		for _, i := range indices {
+			inserted[i] = struct{}{}
+		}
+
+		log.Printf(
+			"Streamed %d/%d videos (indices %d-%d)",
+			successCount,
+			len(toInsert),
+			start,
+			end,
+		)
+
+		return nil
+	}
+
+	if err := w.dateSearch(
+		ctx,
+		ids,
+		beginningDateBoundary,
+		endingDateBoundary,
+		insertRange,
+	); err != nil {
+		return fmt.Errorf("binary search failed: %w", err)
 	}
 
 	log.Printf("Setting channel search success")
@@ -83,17 +132,25 @@ func (w *Worker) channelSearch(ctx context.Context, jobId int, channelID string)
 	return w.setResultAndSuccessStatus(ctx, jobId, "", []byte("[]"))
 }
 
-func (w *Worker) dateSearch(ctx context.Context, ids []string, beginningDateBoundary time.Time, endingDateBoundary time.Time) (int, int, error) {
+func (w *Worker) dateSearch(
+	ctx context.Context,
+	ids []string,
+	beginningDateBoundary time.Time,
+	endingDateBoundary time.Time,
+	insertRange func(int, int, string) error,
+) error {
 
 	if len(ids) == 0 || beginningDateBoundary.After(endingDateBoundary) {
-		return 0, -1, nil
+		return nil
 	}
 
-	sampledIDs, sampledIndices := getSampleIDs(ids, 32)
+	sampledIDs, sampledIndices := getSampleIDs(ids)
+
+	log.Printf("Sampled IDs: %v", sampledIDs)
 
 	sampledDates, err := w.getUploadDates(ctx, sampledIDs)
 	if err != nil {
-		return 0, 0, err
+		return err
 	}
 
 	dates := make(map[int]time.Time, len(sampledIndices))
@@ -110,10 +167,9 @@ func (w *Worker) dateSearch(ctx context.Context, ids []string, beginningDateBoun
 
 		dates[index] = *sampledDates[i]
 	}
-
 	// We cannot establish date boundaries without at least one successfully extracted date.
 	if len(dates) == 0 {
-		return 0, 0, fmt.Errorf(
+		return fmt.Errorf(
 			"unable to extract upload dates for any of the %d sampled videos",
 			len(sampledIDs),
 		)
@@ -122,12 +178,12 @@ func (w *Worker) dateSearch(ctx context.Context, ids []string, beginningDateBoun
 	// Only perform the early-exit checks when the actual endpoint has a successfully extracted date.
 	if date, exists := dates[0]; exists && date.Before(beginningDateBoundary) {
 		log.Printf("No videos found in requested range.")
-		return 0, -1, nil
+		return nil
 	}
 
 	if date, exists := dates[len(ids)-1]; exists && date.After(endingDateBoundary) {
 		log.Printf("No videos found in requested range.")
-		return 0, -1, nil
+		return nil
 	}
 
 	return w.refineDateBoundaries(
@@ -137,6 +193,7 @@ func (w *Worker) dateSearch(ctx context.Context, ids []string, beginningDateBoun
 		attempted,
 		beginningDateBoundary,
 		endingDateBoundary,
+		insertRange,
 	)
 }
 
@@ -147,7 +204,8 @@ func (w *Worker) refineDateBoundaries(
 	attempted map[int]struct{},
 	startDate time.Time,
 	endDate time.Time,
-) (int, int, error) {
+	insertRange func(int, int, string) error,
+) error {
 
 	endCondition := func(date time.Time) bool {
 		return !date.After(endDate)
@@ -165,21 +223,42 @@ func (w *Worker) refineDateBoundaries(
 		dates, len(ids), startCondition,
 	)
 
-	const refinementSamples = 8
+	insertEstablishedRange := func(message string) error {
+		rangeStart := endBoundary.hi
+		rangeEnd := startBoundary.lo
+
+		if rangeStart > rangeEnd {
+			return nil
+		}
+
+		log.Printf(
+			"Inserting established range: %d-%d",
+			rangeStart,
+			rangeEnd,
+		)
+
+		return insertRange(rangeStart, rangeEnd, message)
+	}
+
+	if err := insertEstablishedRange("outside loop"); err != nil {
+		return err
+	}
+
+	const minRefinementSamples = 5
 
 	for !endBoundary.resolved() || !startBoundary.resolved() {
 		indices := make(map[int]struct{})
 
-		if !endBoundary.resolved() {
-			for _, i := range endBoundary.sampleIndices(refinementSamples) {
-				indices[i] = struct{}{}
-			}
+		// Collect new samples from both unresolved boundaries.
+		endIndices := endBoundary.sampleIndices(minRefinementSamples)
+		startIndices := startBoundary.sampleIndices(minRefinementSamples)
+
+		for _, i := range endIndices {
+			indices[i] = struct{}{}
 		}
 
-		if !startBoundary.resolved() {
-			for _, i := range startBoundary.sampleIndices(refinementSamples) {
-				indices[i] = struct{}{}
-			}
+		for _, i := range startIndices {
+			indices[i] = struct{}{}
 		}
 
 		var missingIndices []int
@@ -195,8 +274,11 @@ func (w *Worker) refineDateBoundaries(
 		sort.Ints(missingIndices)
 
 		if len(missingIndices) == 0 {
-			// No more unattempted indices are available. Any remaining gaps will be handled conservatively.
-			break
+			return fmt.Errorf(
+				"unable to resolve date boundaries: no unattempted samples remain (end: %+v, start: %+v)",
+				endBoundary,
+				startBoundary,
+			)
 		}
 
 		missingIDs := make([]string, len(missingIndices))
@@ -206,9 +288,10 @@ func (w *Worker) refineDateBoundaries(
 			attempted[index] = struct{}{}
 		}
 
+		// Extract dates for the newly sampled videos.
 		newDates, err := w.getUploadDates(ctx, missingIDs)
 		if err != nil {
-			return 0, 0, err
+			return err
 		}
 
 		for i, index := range missingIndices {
@@ -219,24 +302,22 @@ func (w *Worker) refineDateBoundaries(
 			dates[index] = *newDates[i]
 		}
 
+		// Refine boundaries using the newly available dates.
 		if !endBoundary.resolved() {
-			endBoundary.refine(
-				endBoundary.sampleIndices(refinementSamples),
-				dates,
-				endCondition,
-			)
+			endBoundary.refine(endIndices, dates, endCondition)
 		}
 
 		if !startBoundary.resolved() {
-			startBoundary.refine(
-				startBoundary.sampleIndices(refinementSamples),
-				dates,
-				startCondition,
-			)
+			startBoundary.refine(startIndices, dates, startCondition)
+		}
+
+		// Stream any newly established videos.
+		if err := insertEstablishedRange("inside loop"); err != nil {
+			return err
 		}
 	}
 
-	return endBoundary.lo + 1, startBoundary.hi - 1, nil
+	return nil
 }
 
 func findDateBoundary(dates map[int]time.Time, length int, condition func(time.Time) bool) dateBoundary {
@@ -295,11 +376,19 @@ func (b *dateBoundary) refine(
 	}
 }
 
-func (b dateBoundary) sampleIndices(n int) []int {
-	indices := evenlySpacedIndices(b.hi-b.lo+1, n+2)
+func (b dateBoundary) sampleIndices(minSamples int) []int {
+	length := b.hi - b.lo - 1
+
+	if length <= 0 {
+		return nil
+	}
+
+	n := min(length, max(minSamples, int(math.Sqrt(float64(length)))))
+
+	indices := evenlySpacedIndices(length, n)
 
 	for i := range indices {
-		indices[i] += b.lo
+		indices[i] += b.lo + 1
 	}
 
 	return indices
@@ -335,8 +424,8 @@ func evenlySpacedIndices(length, n int) []int {
 	return indices
 }
 
-func getSampleIDs(ids []string, n int) ([]string, []int) {
-	indices := evenlySpacedIndices(len(ids), n)
+func getSampleIDs(ids []string) ([]string, []int) {
+	indices := evenlySpacedIndices(len(ids), min(16, int(math.Sqrt(float64(len(ids))))))
 
 	sampledIDs := make([]string, len(indices))
 
@@ -429,11 +518,6 @@ func (w *Worker) getUploadDates(ctx context.Context, videoIDs []string) ([]*time
 			successCount, len(videoIDs), cmdErr,
 		)
 	}
-
-	log.Printf(
-		"Extracted %d/%d upload dates",
-		successCount, len(videoIDs),
-	)
 
 	return uploadDates, nil
 }
