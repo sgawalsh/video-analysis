@@ -259,8 +259,9 @@ func (w *Worker) insertBatch(ctx context.Context, sessionID int, publicID string
 	log.Printf("Firing notification")
 	_, err = w.db.ExecContext(
 		ctx,
-		`SELECT notify_session_status_changed($1)`,
+		`SELECT notify_session_status_changed($1, $2)`,
 		publicID,
+		jobType.isLLM(),
 	)
 	if err != nil {
 		return 0, err
@@ -273,4 +274,13 @@ func (w *Worker) insertBatch(ctx context.Context, sessionID int, publicID string
 	)
 
 	return int(rows), nil
+}
+
+func (j JobType) isLLM() bool {
+	switch j {
+	case jobTypeTopicDetectionEmbed, jobTypeVideoSummarizationTranscribe:
+		return true
+	default:
+		return false
+	}
 }

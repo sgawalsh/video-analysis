@@ -1,17 +1,36 @@
-async function getSessionJobCounts(pool, public_id){
-    const result = await pool.query(
-        `
-        SELECT
-            COUNT(*) FILTER (WHERE status = 'SUCCEEDED') AS succeeded,
-            COUNT(*) FILTER (WHERE status = 'FAILED') AS failed,
-            COUNT(*) FILTER (WHERE status = 'PENDING') AS pending,
-            COUNT(*) FILTER (WHERE status = 'RUNNING') AS running,
-            COUNT(*) AS total
-        FROM jobs
-        WHERE session_public_id = $1 AND type != 'CHANNEL_SEARCH'
-        `,
-        [public_id]
-    );
+async function getSessionJobCounts(pool, public_id, isLLM){
+    if (isLLM) {
+        var result = await pool.query(
+            `
+            SELECT
+                COUNT(*) FILTER (WHERE status = 'SUCCEEDED') AS succeeded,
+                COUNT(*) FILTER (WHERE status = 'FAILED') AS failed,
+                COUNT(*) FILTER (WHERE status = 'PENDING' AND type IN ('TOPIC_DETECTION_EMBED', 'VIDEO_SUMMARIZATION_TRANSCRIBE')) AS pending,
+                COUNT(*) FILTER (WHERE status = 'RUNNING' AND type IN ('TOPIC_DETECTION_EMBED', 'VIDEO_SUMMARIZATION_TRANSCRIBE')) AS running,
+                COUNT(*) FILTER (WHERE status = 'PENDING' AND type IN ('TOPIC_DETECTION_LLM', 'VIDEO_SUMMARIZATION_LLM')) AS llm_pending,
+                COUNT(*) FILTER (WHERE status = 'RUNNING' AND type IN ('TOPIC_DETECTION_LLM', 'VIDEO_SUMMARIZATION_LLM')) AS llm_running,
+                COUNT(*) AS total
+            FROM jobs
+            WHERE session_public_id = $1 AND type != 'CHANNEL_SEARCH'
+            `,
+            [public_id]
+        );
+    }
+    else{
+        result = await pool.query(
+            `
+            SELECT
+                COUNT(*) FILTER (WHERE status = 'SUCCEEDED') AS succeeded,
+                COUNT(*) FILTER (WHERE status = 'FAILED') AS failed,
+                COUNT(*) FILTER (WHERE status = 'PENDING') AS pending,
+                COUNT(*) FILTER (WHERE status = 'RUNNING') AS running,
+                COUNT(*) AS total
+            FROM jobs
+            WHERE session_public_id = $1 AND type != 'CHANNEL_SEARCH'
+            `,
+            [public_id]
+        );
+    }
 
     return result.rows[0];
 }

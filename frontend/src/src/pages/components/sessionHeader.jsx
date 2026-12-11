@@ -2,7 +2,7 @@ import VideoTitle from "./videoTitle";
 import ChannelSearchStatus from "./channelSearchStatus";
 import { useState } from "react";
 
-function SessionHeader({ counts, errors, channelSearchInfo }) {
+function SessionHeader({ counts, isLLM, errors, channelSearchInfo }) {
   const [showErrors, setShowErrors] = useState(false);
 
   return (
@@ -20,6 +20,12 @@ function SessionHeader({ counts, errors, channelSearchInfo }) {
               <th scope="col">Total Jobs</th>
               <th scope="col">Succeeded</th>
               <th scope="col">Failed</th>
+              {isLLM && (
+              <>
+                <th scope="col">LLM Running</th>
+                <th scope="col">LLM Pending</th>
+              </>
+              )}
               <th scope="col">Running</th>
               <th scope="col">Pending</th>
             </tr>
@@ -50,7 +56,20 @@ function SessionHeader({ counts, errors, channelSearchInfo }) {
                     </button>
                   )}
                 </span>
-              </td>
+              </td>{isLLM && (
+              <>
+                <td>
+                  <span className={counts.llm_running > 0 ? "status-value status-running" : ""}>
+                    {counts.llm_running}
+                  </span>
+                </td>
+                <td>
+                  <span className={counts.llm_pending > 0 ? "status-value status-pending" : ""}>
+                    {counts.llm_pending}
+                  </span>
+                </td>
+              </>
+              )}
               <td>
                 <span className={counts.running > 0 ? "status-value status-running" : ""}>
                   {counts.running}

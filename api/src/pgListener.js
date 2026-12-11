@@ -20,7 +20,7 @@ async function createPgListener({ pool, hub }) {
             if (rawEvent.n_type === 'status_changed'){
 
               // Fetch the derived counts 
-              const counts = await getSessionJobCounts(pool, rawEvent.session_public_id);
+              const counts = await getSessionJobCounts(pool, rawEvent.session_public_id, rawEvent.isLLM);
               console.log("Derived counts for session", rawEvent.session_public_id, counts);
               
               eventPayload = {

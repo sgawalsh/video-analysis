@@ -52,10 +52,10 @@ function sessionRoutes({ pool, hub }) {
 
         try {
             const sessionType = await getSessionType(pool, public_id);
-            const counts = await getSessionJobCounts(pool, public_id);
             const results = await getSessionResults(pool, public_id);
             const errorMessages = await getSessionErrors(pool, public_id);
             const channelSearchInfo = await getChannelSearchInfo(pool, public_id);
+            const counts = await getSessionJobCounts(pool, public_id, ["TOPIC_DETECTION_EMBED", "VIDEO_SUMMARIZATION_TRANSCRIBE"].includes(sessionType));
 
             res.json({
                 type: sessionType,
@@ -75,9 +75,7 @@ function sessionRoutes({ pool, hub }) {
                 });
             }
             console.error(err);
-            res.status(500).json({
-                error: 'Database error'
-            });
+            res.status(500).json({error: 'Database error'});
         }
     });
 

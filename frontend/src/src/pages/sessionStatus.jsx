@@ -27,6 +27,8 @@ function SessionStatus() {
         }
         const data = await res.json();
 
+        data.isLLM = ['TOPIC_DETECTION_EMBED', 'VIDEO_SUMMARIZATION_TRANSCRIBE'].includes(data.type)
+
         setSessionState(data);
         console.log("Initial session data loaded:", data);
 
@@ -147,7 +149,7 @@ function SessionStatus() {
 
   return (
     <>
-      <SessionHeader counts = {sessionState.counts} errors={sessionState.errorMessages} channelSearchInfo={sessionState.channelSearchInfo}/>
+      <SessionHeader counts = {sessionState.counts} isLLM = {sessionState.isLLM} errors={sessionState.errorMessages} channelSearchInfo={sessionState.channelSearchInfo}/>
       <SessionResultRouter jobType={sessionState.type} results={sessionState.results }/>
     </>
   );

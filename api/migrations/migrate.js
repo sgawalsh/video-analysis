@@ -118,7 +118,13 @@ async function runMigrations(pool, { enableCron = false } = {}) {
           'session_events',
           json_build_object(
             'session_public_id', NEW.session_public_id,
-            'n_type', 'status_changed'
+            'n_type', 'status_changed',
+            'isLLM', NEW.type IN (
+              'TOPIC_DETECTION_EMBED',
+              'TOPIC_DETECTION_LLM',
+              'VIDEO_SUMMARIZATION_TRANSCRIBE',
+              'VIDEO_SUMMARIZATION_LLM'
+            )
           )::text
         );
 
@@ -197,7 +203,8 @@ async function runMigrations(pool, { enableCron = false } = {}) {
   // Create trigger function for sse notifications on batch insert
   await pool.query(`
     CREATE OR REPLACE FUNCTION notify_session_status_changed(
-        session_public_id UUID
+        session_public_id UUID,
+        isLLM BOOLEAN
     )
     RETURNS VOID AS $$
     BEGIN
@@ -205,7 +212,8 @@ async function runMigrations(pool, { enableCron = false } = {}) {
         'session_events',
         json_build_object(
           'session_public_id', session_public_id,
-          'n_type', 'status_changed'
+          'n_type', 'status_changed',
+          'isLLM', isLLM
         )::text
       );
     END;
