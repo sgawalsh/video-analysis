@@ -4,7 +4,6 @@ metadata:
   name: worker
   namespace: app
 spec:
-  replicas: 1
   selector:
     matchLabels:
       app: worker
@@ -16,6 +15,13 @@ spec:
       containers:
         - name: worker
           image: sgawalsh/video-analysis-worker:latest
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "1"
+              memory: "512Mi"
           ports:
             - name: metrics
               containerPort: 2112

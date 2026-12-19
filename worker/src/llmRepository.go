@@ -22,7 +22,7 @@ func setLlmUrl() string {
 }
 
 func (w *Worker) runPrompt(ctx context.Context, prompt string) (string, error) { // calls llm generation with default hard-coded option values
-	return w.generateWithOllama(ctx, "llama3.2:1b", prompt, OllamaOptions{
+	return w.generateWithOllama(ctx, os.Getenv("OLLAMA_MODEL"), prompt, OllamaOptions{
 		Temperature: 0.1,
 		NumPredict:  256,
 	})

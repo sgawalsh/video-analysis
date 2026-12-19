@@ -2,16 +2,71 @@ import VideoTitle from "./videoTitle";
 import ChannelSearchStatus from "./channelSearchStatus";
 import { useState } from "react";
 
-function SessionHeader({ counts, isLLM, errors, channelSearchInfo }) {
+function SessionHeader({ type, query, counts, isLLM, errors, channelSearchInfo }) {
   const [showErrors, setShowErrors] = useState(false);
+  const jobTypesTitles = {
+    KEYWORD_SEARCH: 'Keyword Search',
+    SEMANTIC_SEARCH: 'Semantic Search',
+    TOPIC_DETECTION_EMBED: 'Topic Detection',
+    VIDEO_SUMMARIZATION_TRANSCRIBE: 'Video Summarization',
+  };
+
+  const formatDate = (date) => {
+    if (!date) return null;
+
+    return new Date(date).toLocaleDateString("en-CA", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    });
+  };
 
   return (
-    <main className="container session-page">
+    <>
       <header className="session-header">
         <h2>Job Status</h2>
       </header>
 
-      <ChannelSearchStatus channelSearchInfo={channelSearchInfo}/>
+      <ChannelSearchStatus status={channelSearchInfo.status} lastError ={channelSearchInfo.lastError}/>
+
+      <section className="session-details">
+        <dl className="session-details-grid">
+
+          <div className="detail-item">
+            <dt>Job Type</dt>
+            <dd>{jobTypesTitles[type]}</dd>
+          </div>
+
+          {channelSearchInfo.channelId && (
+            <div className="detail-item">
+              <dt>Channel ID</dt>
+              <dd>{channelSearchInfo.channelId}</dd>
+            </div>
+          )}
+
+          {query && (
+            <div className="detail-item">
+              <dt>Search Query</dt>
+              <dd>{query}</dd>
+            </div>
+          )}
+
+          {channelSearchInfo.startDate && (
+            <div className="detail-item">
+              <dt>Start Date</dt>
+              <dd>{formatDate(channelSearchInfo.startDate)}</dd>
+            </div>
+          )}
+
+          {channelSearchInfo.endDate && (
+            <div className="detail-item">
+              <dt>End Date</dt>
+              <dd>{formatDate(channelSearchInfo.endDate)}</dd>
+            </div>
+          )}
+        </dl>
+      </section>
 
       <section className="status-panel">
         <table className="status-table">
@@ -128,7 +183,7 @@ function SessionHeader({ counts, isLLM, errors, channelSearchInfo }) {
           </article>
         </dialog>
       )}
-    </main>
+    </>
   );
 }
 

@@ -1,6 +1,5 @@
 $shortTimeout = 120
 $longTimeout = 3600
-$modelName = "llama3.2:1b"
 
 Write-Host "Bootstrapping Kubernetes Cluster..."
 
@@ -32,15 +31,21 @@ kubectl wait --for=condition=Ready pods --all -n monitoring --timeout=${shortTim
 # 3. Deploy App
 ############################################
 
+Write-Host "Deploying Shared configuration..."
+kubectl apply -R -f .\app\config\
+
+Write-Host "Deploying Storage..."
+kubectl apply -R -f .\app\infrastructure\storage\
+
+Write-Host "Deploying Postgres..."
+kubectl apply -R -f .\app\infrastructure\postgres\
 
 Write-Host "Deploying Jobs..."
-
-Get-ChildItem -Path .\app\ -Recurse -Filter "*job.yaml" | 
-    ForEach-Object { kubectl apply -f $_.FullName }
+kubectl apply -R -f .\app\jobs\
 
 kubectl wait --for=condition=Complete jobs --all -n app --timeout=${longTimeout}s
 
-Write-Host "Deploying application..."
+Write-Host "Deploying Application..."
 kubectl apply -R -f .\app\
 
 Write-Host "Waiting for application deployments..."

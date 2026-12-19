@@ -3,6 +3,8 @@ set -eu
 
 MODEL="${OLLAMA_MODEL:-llama3.2:1b}"
 
+echo "Model to provision: $MODEL"
+
 ollama serve &
 OLLAMA_PID=$!
 

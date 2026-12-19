@@ -1,6 +1,6 @@
 const express = require('express');
 const {jobFailures} = require('../metrics');
-const {getSessionJobCounts, getSessionErrors, getChannelSearchInfo, getSessionType, getSessionResults} = require('../sessionsRepository');
+const {getSessionJobCounts, getSessionErrors, getChannelSearchInfo, getSessionInfo, getSessionResults} = require('../sessionsRepository');
 
 function sessionRoutes({ pool, hub }) {
     const router = express.Router();
@@ -51,20 +51,24 @@ function sessionRoutes({ pool, hub }) {
         const { public_id } = req.params;
 
         try {
-            const sessionType = await getSessionType(pool, public_id);
+            const sessionInfo = await getSessionInfo(pool, public_id);
             const results = await getSessionResults(pool, public_id);
             const errorMessages = await getSessionErrors(pool, public_id);
             const channelSearchInfo = await getChannelSearchInfo(pool, public_id);
-            const counts = await getSessionJobCounts(pool, public_id, ["TOPIC_DETECTION_EMBED", "VIDEO_SUMMARIZATION_TRANSCRIBE"].includes(sessionType));
+            const counts = await getSessionJobCounts(pool, public_id, ["TOPIC_DETECTION_EMBED", "VIDEO_SUMMARIZATION_TRANSCRIBE"].includes(sessionInfo.type));
 
             res.json({
-                type: sessionType,
+                type: sessionInfo.type,
+                query: sessionInfo.query,
                 counts,
                 results,
                 errorMessages,
                 channelSearchInfo: channelSearchInfo ?? {
                     status: null,
-                    lastError: null
+                    lastError: null,
+                    channelId: null,
+                    startDate: null,
+                    endDate: null
                 }
             });
 
@@ -119,11 +123,11 @@ async function singleVideoFlow(res, pool, type, videoURL, searchTerm) {
 
         const sessionResult = await client.query(
             `
-            INSERT INTO sessions (type)
-            VALUES ($1)
+            INSERT INTO sessions (type, query)
+            VALUES ($1, $2)
             RETURNING id, public_id
             `,
-            [type]
+            [type, searchTerm ? searchTerm.toLowerCase() : null]
         );
 
         const { id, public_id } = sessionResult.rows[0];

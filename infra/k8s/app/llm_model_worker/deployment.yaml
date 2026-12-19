@@ -4,7 +4,6 @@ metadata:
   name: llm-model-worker
   namespace: app
 spec:
-  replicas: 1
   selector:
     matchLabels:
       app: llm-model-worker
@@ -28,7 +27,7 @@ spec:
               memory: 4Gi
               # nvidia.com/gpu: 1
             limits:
-              cpu: 4
+              cpu: 8
               memory: 8Gi
               # nvidia.com/gpu: 1
 
@@ -59,6 +58,8 @@ spec:
                 name: postgres-config
             - configMapRef:
                 name: llm-worker-config
+            - configMapRef:
+                name: model-config
             - secretRef:
                 name: postgres-secret
 

@@ -7,3 +7,4 @@ data:
   worker_concurrency: "3"
   worker_execution_timeout_interval: "5"
   worker_max_job_retries: "3"
+  worker_ytdlp_limiter: "5s"
