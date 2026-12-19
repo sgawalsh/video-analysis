@@ -99,12 +99,14 @@ function SessionStatus() {
         es.addEventListener('channel_search_succeeded', (e) => {
           const event = JSON.parse(e.data);
           console.log('channel_search_succeeded fired');
+
           setSessionState((prev) => {
             if (!prev) return prev;
 
             return {
               ...prev,
               channelSearchInfo: {
+                ...prev.channelSearchInfo,
                 status: 'SUCCEEDED',
                 lastError: null
               }
@@ -114,16 +116,18 @@ function SessionStatus() {
 
         es.addEventListener('channel_search_failed', (e) => {
           const event = JSON.parse(e.data);
-          console.log(event)
+          console.log(event);
           console.log('channel_search_failed fired');
+
           setSessionState((prev) => {
             if (!prev) return prev;
 
             return {
               ...prev,
               channelSearchInfo: {
-                status: 'FAILED',
-                lastError: event.error_message
+                  ...prev.channelSearchInfo,
+                  status: 'FAILED',
+                  lastError: event.error_message
               }
             };
           });
@@ -148,10 +152,11 @@ function SessionStatus() {
   if (!sessionState) return <main className="container status-message"><p>Loading…</p></main>;
 
   return (
-    <>
-      <SessionHeader counts = {sessionState.counts} isLLM = {sessionState.isLLM} errors={sessionState.errorMessages} channelSearchInfo={sessionState.channelSearchInfo}/>
+    
+    <main className="container session-page">
+      <SessionHeader type = {sessionState.type} query = {sessionState.query} counts = {sessionState.counts} isLLM = {sessionState.isLLM} errors={sessionState.errorMessages} channelSearchInfo={sessionState.channelSearchInfo}/>
       <SessionResultRouter jobType={sessionState.type} results={sessionState.results }/>
-    </>
+    </main>
   );
 }
 

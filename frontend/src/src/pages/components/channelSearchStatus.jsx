@@ -1,7 +1,5 @@
-function ChannelSearchStatus({ channelSearchInfo }) {
-  if (!channelSearchInfo.status) return null;
-
-  const { status, lastError } = channelSearchInfo;
+function ChannelSearchStatus({ status, lastError }) {
+  if (!status) return null;
 
   const messages = {
     PENDING: 'Channel search is waiting to start.',
