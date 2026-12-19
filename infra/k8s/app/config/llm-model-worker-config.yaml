@@ -7,6 +7,7 @@ data:
   llm_concurrency: "1"
   worker_execution_timeout_interval: "5"
   worker_max_job_retries: "3"
+  worker_ytdlp_limiter: "5s"
   role: "llm_worker"
   LLM_BASE_URL: "localhost"
   LLM_PORT: "11434"

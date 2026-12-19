@@ -23,7 +23,7 @@ data:
           }
         ]
       },
-      "description": "postgres exporter Dashboard for display important postgreSQL metric",
+      "description": "postgres exporter Dashboard to display important postgreSQL metrics",
       "editable": true,
       "fiscalYearStartMonth": 0,
       "graphTooltip": 0,

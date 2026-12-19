@@ -12,9 +12,9 @@ spec:
         - name: llm-model-download
           image: sgawalsh/video-analysis-llm-model-download:latest
           imagePullPolicy: IfNotPresent
-          env:
-            - name: OLLAMA_MODEL
-              value: llama3.2:1b
+          envFrom:
+            - configMapRef:
+                name: model-config
           volumeMounts:
             - name: llm-model-data
               mountPath: /root/.ollama
