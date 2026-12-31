@@ -1,4 +1,4 @@
-FROM ollama/ollama@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd AS base
+FROM ollama/ollama@sha256:668c3d617fb5909328accbb74eb435e2fde5573a6b8227636c6d90fa0abf52b5 AS base
 
 # Set the environment variable so Ollama listens on all interfaces inside the container
 ENV OLLAMA_HOST=0.0.0.0:11434
